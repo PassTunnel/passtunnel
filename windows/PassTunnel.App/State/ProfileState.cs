@@ -18,7 +18,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     private DateTimeOffset now;
     private IReadOnlyList<ProfileLine> leftOut = [];
     private IReadOnlyList<ActivityEntry> activity = [];
-    private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true, reconnects;
+    private bool signsIn = true, sendsCodeSeparately, asksPassword, asksCode, hasPassword = true, hasSecret, reconnects, isProtected, isAsking;
     private Reconnect? reconnect;
     private IReadOnlyList<string> notSet = [];
     private bool codeCopied, passwordCopied, detailsCopied, userNameCopied, passwordAloneCopied;
@@ -64,7 +64,13 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public Reconnect? Reconnect { get => reconnect; set => Set(ref reconnect, value); }
 
     /// A code secret is saved, whether it can be decrypted or not.
-    public bool HasSecret { get; set; }
+    public bool HasSecret { get => hasSecret; set => Set(ref hasSecret, value); }
+
+    /// Windows Hello asks before the password and the code are used or shown.
+    public bool IsProtected { get => isProtected; set => Set(ref isProtected, value); }
+
+    /// It asks just now, to show or copy something.
+    public bool IsAsking { get => isAsking; set => Set(ref isAsking, value); }
 
     /// One is saved.
     public bool HasPassword { get => hasPassword; set => Set(ref hasPassword, value); }
@@ -72,7 +78,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     /// `static-challenge`: the server has a field of its own for the code.
     public bool SendsCodeSeparately { get => sendsCodeSeparately; set => Set(ref sendsCodeSeparately, value); }
 
-    /// Null for a profile without a code secret.
+    /// Null for a profile without a code secret, and while the code of a protected one is hidden.
     public CodeState? Code { get => code; set => Set(ref code, value); }
 
     /// How the code secret makes codes.
@@ -111,7 +117,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public Connection.Up? Up => connection as Connection.Up;
     public bool IsUp => Up != null;
-    public bool IsBusy => connection is Connection.Connecting or Connection.WaitingForCode or Connection.Disconnecting or Connection.Reconnecting;
+    public bool IsBusy => connection is Connection.Connecting or Connection.Confirming or Connection.WaitingForCode or Connection.Disconnecting or Connection.Reconnecting;
     public bool IsDisconnecting => connection is Connection.Disconnecting;
 
     /// Nothing to ask for until the disconnect is done.
@@ -128,7 +134,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     {
         Connection.Up => StatusSign.On,
         Connection.Connecting or Connection.Disconnecting => StatusSign.Busy,
-        Connection.WaitingForCode or Connection.Reconnecting => StatusSign.Waiting,
+        Connection.Confirming or Connection.WaitingForCode or Connection.Reconnecting => StatusSign.Waiting,
         Connection.Failed { Failure.Kind: FailureKind.Unreachable } => StatusSign.Unreachable,
         Connection.Failed when failure!.IsError => StatusSign.Error,
         Connection.Failed => StatusSign.Notice,
@@ -153,6 +159,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         Connection.Connecting when reconnect != null => Tries(Texts.ReconnectRowNow),
         Connection.WaitingForCode waiting when reconnect != null => Tries(Texts.ReconnectRowCode, waiting.Seconds),
         Connection.Connecting => Texts.Connecting,
+        Connection.Confirming confirming => string.Format(Texts.ConfirmRow, confirming.Server),
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingRow, waiting.Seconds),
         _ => failure?.Row ?? (IsVpn ? Texts.Disconnected : HasUserName ? userName : Texts.Account)
@@ -167,6 +174,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
         Connection.Connecting when reconnect != null => Tries(Texts.ReconnectLongNow, server),
         Connection.WaitingForCode waiting when reconnect != null => Tries(Texts.ReconnectLongCode, waiting.Seconds),
         Connection.Connecting => string.Format(Texts.ConnectingTo, server),
+        Connection.Confirming confirming => string.Format(Texts.ConfirmLong, confirming.Server),
         Connection.Disconnecting => Texts.Disconnecting,
         Connection.WaitingForCode waiting => string.Format(Texts.WaitingLong, waiting.Seconds),
         _ => failure?.Long ?? (IsVpn ? Texts.Disconnected : Texts.Account)
@@ -191,7 +199,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string ActionText => connection switch
     {
         Connection.Up or Connection.Disconnecting => Texts.Disconnect,
-        Connection.Connecting or Connection.WaitingForCode or Connection.Reconnecting => Texts.Cancel,
+        Connection.Connecting or Connection.Confirming or Connection.WaitingForCode or Connection.Reconnecting => Texts.Cancel,
         Connection.Failed { Failure.Kind: FailureKind.SignInExpired or FailureKind.Dropped } => Texts.Connect,
         Connection.Failed => Texts.TryAgain,
         _ => Texts.Connect
@@ -217,18 +225,25 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public bool HasCode => code != null;
     public bool ShowsCode => HasCode && HasNoFailure;
-    public bool CanCopyPasswordAndCode => HasCode && hasPassword && IsVpn;
+
+    /// There is one, and nobody has confirmed yet.
+    public bool IsCodeHidden => isProtected && hasSecret && code == null;
+    public string HiddenCode => CodeState.Group(new string('•', codes.Digits));
+    public bool ShowsHiddenCode => IsCodeHidden && HasNoFailure;
+    public bool GivesCodes => HasCode || IsCodeHidden;
+    public bool CanCopyPasswordAndCode => GivesCodes && hasPassword && IsVpn;
     public bool HasUserName => userName.Length > 0;
     public bool HasNoUserName => !HasUserName;
     public bool HasNoPassword => !hasPassword;
 
     public bool CanCopyUserName => IsAccount && HasUserName;
     public bool CanCopyPassword => IsAccount && hasPassword;
-    public bool HasActions => IsVpn || CanCopyUserName || CanCopyPassword || HasCode;
+    public bool HasActions => IsVpn || CanCopyUserName || CanCopyPassword || GivesCodes;
 
     /// Not beside a code that is all there is.
-    public bool ShowsSignIn => IsAccount && (HasUserName || hasPassword || !HasCode);
-    public bool ShowsNoCode => IsAccount && !HasCode;
+    public bool ShowsSignIn => IsAccount && (HasUserName || hasPassword || !GivesCodes);
+    public bool ShowsNoCode => IsAccount && !GivesCodes;
+    public string SavedPasswordNote => isProtected ? Texts.AccountPasswordHello : Texts.AccountPassword;
     public bool HasLeftOut => leftOut.Count > 0 && HasNoFailure;
     public string LeftOutTitle => leftOut.Count == 1 ? Texts.LeftOutOne : string.Format(Texts.LeftOutMany, leftOut.Count);
     public string LeftOutWhy => leftOut.Count == 1 ? Texts.LeftOutWhyOne : Texts.LeftOutWhyMany;
@@ -248,10 +263,11 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string? SeparateCode => sendsCodeSeparately ? ShownCode ?? ExampleCode : null;
     public bool HasSeparateCode => SeparateCode != null;
 
-    /// Dimmed in place of a code that nobody knows yet, because the user types it.
+    /// Dimmed in place of a code that nobody knows yet, because the user types it, or that is hidden.
     public string ExampleBefore => Before(ExampleCode);
     public string ExampleAfter => After(ExampleCode);
-    private string? ExampleCode => asksCode ? "12345678"[..Math.Clamp(codes.Digits, 6, 8)] : null;
+    private string? ExampleCode => asksCode ? "12345678"[..Math.Clamp(codes.Digits, 6, 8)] : IsCodeHidden ? HiddenCode.Replace(" ", "") : null;
+    public bool IsExampleCode => ExampleCode != null;
 
     private string Before(string? c) => c != null && !sendsCodeSeparately && format == CodeFormat.Prepend ? c : "";
     private string After(string? c) => c != null && !sendsCodeSeparately
@@ -264,6 +280,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     public string ReceivesNote => !signsIn ? Texts.CertificateOnly
         : asksCode ? string.Format(Texts.FormatAsks, FormatText)
+        : IsCodeHidden ? string.Format(Texts.FormatHidden, FormatText)
         : code == null ? Texts.PasswordOnly
         : SendsNext ? string.Format(Texts.FormatNext, FormatText)
         : Up?.CodeSentAt is { } sent ? string.Format(Texts.FormatSent, FormatText, sent.ToString("HH:mm:ss"))
@@ -272,7 +289,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
     public string ReceivesSpoken => !signsIn ? Texts.CertificateOnly
         : $"{Texts.FieldUserName} {userName}, {Texts.FieldPassword} {string.Join(' ', (BeforePassword + " ").ToCharArray())} "
         + $"{Texts.HiddenPassword} {string.Join(' ', AfterPassword.ToCharArray())}, "
-        + (SeparateCode is { } separate && !asksCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
+        + (SeparateCode is { } separate && !IsExampleCode ? $"{Texts.FieldCode} {string.Join(' ', separate.ToCharArray())}, " : "") + ReceivesNote;
 
     public string? Address => Up?.Address;
     public string? Since => Up is not { } up ? null
@@ -300,6 +317,7 @@ public sealed class ProfileState(AppState app, IAppActions actions) : Observable
 
     // MARK: commands
 
+    public Command ShowCode => new(() => actions.ShowCode(this));
     public Command CopyCode => new(() => actions.CopyCode(this));
     public Command CopyPassword => new(() => actions.CopyPasswordAndCode(this));
     public Command CopyUserName => new(() => actions.CopyUserName(this));

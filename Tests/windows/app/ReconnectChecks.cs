@@ -487,7 +487,7 @@ internal static class ReconnectChecks
         }
     }
 
-    private static ProfileState Restart(World world)
+    internal static ProfileState Restart(World world)
     {
         world.Restart();
         world.Actions.CheckService();
@@ -1386,7 +1386,7 @@ internal static class ReconnectChecks
 
         // What a program can read is said once and for all.
         Same(
-            "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use unwanted codes_in_doubt",
+            "tries_used sign_in_refused sign_in_in_doubt sign_in_expired unstable in_use not_lost no_use unwanted codes_in_doubt needs_confirmation",
             string.Join(' ', Enum.GetValues<StopReason>().Select(Reconnector.WordOf)), "words");
     }
 

@@ -47,7 +47,9 @@ internal sealed class World
     public FakeTime Time { get; }
     public FakeService Service { get; }
     public FakeFiles Files { get; set; } = new();
+    public Secrets Secrets { get; } = new();
     public FakeProtector Protector { get; set; } = new();
+    public FakeHello Hello { get; } = new();
     public FakeClipboard Clipboard { get; } = new();
     public FakeReleases Releases { get; } = new();
     public FakeNetwork Network { get; } = new();
@@ -83,7 +85,7 @@ internal sealed class World
         Close();
         IsOpen = true;
         Desktop = new();
-        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network));
+        App = LiveActions.Start(new(Files, Protector, Library, Service, Desktop, Clipboard, Time, Updater, Network, Hello));
         Loop.Settle();
     }
 

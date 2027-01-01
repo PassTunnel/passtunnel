@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PassTunnel.App.State;
 
 namespace PassTunnel.App.Live;
@@ -21,7 +22,12 @@ public enum Followed
 ///
 /// What the user does has the last word: `End` and `Cancel`. It only counts for the profile it is about. After a restart of the app no wait and no try goes on. A connection that is still up is
 /// followed as before (`SessionRecord`).
-public sealed class Reconnector(Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time, ActivityLog log)
+///
+/// For a protected profile it keeps what the user has confirmed when it was connected, encrypted in memory and only as long as it may need it. Without that it
+/// does not ask by itself: the connection is given up, and the user connects again.
+/// <param name="failed">A round ends by itself. Whoever hears of it calls `After`.</param>
+public sealed class Reconnector(
+    Connector connector, ProfileStore store, INetwork network, IFiles files, TimeProvider time, ActivityLog log, IProtector protector, Action<ProfileState, Failure> failed)
 {
     public const int MaxTries = Reconnect.MaxTries;
 
@@ -73,6 +79,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     }
 
     private readonly Dictionary<ProfileState, Round> rounds = [];
+    private readonly Dictionary<ProfileState, KeptSecrets> kept = [];
 
     /// What the command can read at the moment, for each profile.
     private readonly Dictionary<string, ReconnectRecord> noted = [];
@@ -82,13 +89,61 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Nothing is sent before: the PC falls asleep or has just woken up, or its network has just changed.
     private long quietUntil = long.MinValue;
 
+    // MARK: what the user has confirmed
+
+    /// <param name="stored">What the secrets are from.</param>
+    public void Keep(ProfileState profile, StoredProfile stored, OpenedSecrets secrets)
+    {
+        Drop(profile);
+        // The sleep has begun while it was connecting.
+        if (!stored.IsProtected || store.Find(profile.Id) is not { Reconnects: true } || asleepAt != null) return;
+        try { kept[profile] = new(protector, stored, secrets); }
+        // The connection is up all the same. If it is lost, the user has to confirm.
+        catch (CryptographicException) { }
+    }
+
+    /// Null when there is nothing that may be used.
+    private OpenedSecrets? Open(ProfileState profile)
+    {
+        if (NeedsConfirmation(profile) || !kept.TryGetValue(profile, out var secrets)) return null;
+        try { return secrets.Open(); }
+        catch (CryptographicException)
+        {
+            Drop(profile);
+            return null;
+        }
+    }
+
+    private void Drop(ProfileState profile)
+    {
+        if (kept.Remove(profile, out var secrets)) secrets.Dispose();
+    }
+
+    private void DropAll()
+    {
+        foreach (var secrets in kept.Values) secrets.Dispose();
+        kept.Clear();
+    }
+
+    /// The profile was changed. With another configuration, password or code secret, what is kept is of no use.
+    public void Changed(ProfileState profile)
+    {
+        if (kept.TryGetValue(profile, out var secrets) && !secrets.IsOf(store.Find(profile.Id))) Drop(profile);
+    }
+
+    private bool NeedsConfirmation(ProfileState profile) => store.Find(profile.Id) is { IsProtected: true } stored && !(kept.TryGetValue(profile, out var secrets) && secrets.IsOf(stored));
+
     // MARK: what happens
 
     /// The connection of `profile` ended with `failure`, or a try to make it again. Or that is why none begins any more.
     public Followed After(ProfileState profile, Failure failure, bool wasUp)
     {
         var last = rounds.GetValueOrDefault(profile);
-        if (!wasUp && last?.Phase is not (Phase.Trying or Phase.Waiting)) return Followed.No;
+        if (!wasUp && last?.Phase is not (Phase.Trying or Phase.Waiting))
+        {
+            Drop(profile);
+            return Followed.No;
+        }
         if (store.Find(profile.Id) is not { Reconnects: true } || IsWithin(endingAt, Ending))
         {
             if (wasUp) log.Add(profile.Id, ActivityEvent.Dropped(willReconnect: false));
@@ -102,7 +157,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         }
         StopReason? stop = !failure.IsTemporary ? failure.Stopped ?? ReasonOf(failure, wasUp)
             : last!.Drops >= MaxShort ? StopReason.Unstable
-            : last.Tries >= MaxTries ? StopReason.TriesUsed : null;
+            : last.Tries >= MaxTries ? StopReason.TriesUsed
+            : NeedsConfirmation(profile) ? StopReason.NeedsConfirmation : null;
         if (wasUp) log.Add(profile.Id, ActivityEvent.Dropped(willReconnect: stop == null));
         if (stop is { } reason)
         {
@@ -157,6 +213,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// The user wants something else with this profile. A try that is running is the caller's to stop.
     public void End(ProfileState profile)
     {
+        Drop(profile);
         Forget(profile);
         if (!rounds.Remove(profile)) return;
         profile.Reconnect = null;
@@ -176,6 +233,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     public void CancelAll()
     {
         foreach (var profile in rounds.Keys.ToList()) Cancel(profile);
+        DropAll();
     }
 
     /// Windows signs the user out, restarts, or ends the app for an update.
@@ -189,6 +247,8 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// again for a moment in between.
     public void FallsAsleep()
     {
+        DropAll();
+        connector.Sleeps();
         asleepAt = time.GetTimestamp();
         quietUntil = Math.Max(quietUntil, From(Asleep));
         foreach (var mine in rounds.Values)
@@ -198,7 +258,10 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
     /// Windows says so, or the clock of the app has stood still. Often both.
     public void WokeUp()
     {
+        // Also if Windows did not say before that it sleeps.
+        DropAll();
         if (asleepAt == null && IsWithin(wokeAt, SameWaking)) return;
+        connector.Sleeps();
         asleepAt = null;
         wokeAt = time.GetTimestamp();
         quietUntil = From(AfterWaking);
@@ -386,18 +449,25 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
             End(mine.Profile);
             return;
         }
+        var opened = Open(mine.Profile);
+        if (NeedsConfirmation(mine.Profile))
+        {
+            failed(mine.Profile, new(FailureKind.Dropped, Stopped: StopReason.NeedsConfirmation));
+            return;
+        }
         mine.Phase = Phase.Trying;
         mine.Tries++;
         mine.Due = null;
         mine.Profile.Reconnect = new(mine.Tries);
         log.Add(mine.Profile.Id, ActivityEvent.Reconnecting(mine.Tries, MaxTries));
-        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops)) End(mine.Profile);
+        if (!connector.Reconnect(mine.Profile, MayBegin, mine.Drops, opened)) End(mine.Profile);
     }
 
     private void GiveUp(Round mine, Failure failure, StopReason reason)
     {
         var profile = mine.Profile;
         rounds.Remove(profile);
+        Drop(profile);
         profile.Reconnect = null;
         profile.Connection = new Connection.Failed(failure with { Stopped = reason });
         profile.Log(time.GetLocalNow(), FailureCard.WhyStopped(reason), Tone.Bad);
@@ -416,6 +486,7 @@ public sealed class Reconnector(Connector connector, ProfileStore store, INetwor
         StopReason.NotLost => "not_lost",
         StopReason.Unwanted => "unwanted",
         StopReason.CodesInDoubt => "codes_in_doubt",
+        StopReason.NeedsConfirmation => "needs_confirmation",
         _ => "no_use"
     };
 }

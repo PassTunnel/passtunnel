@@ -54,25 +54,40 @@ public sealed class ExampleActions(AppState app) : IAppActions
 
     public void ReplaceFile(EditState edit, string path) => edit.File = Path.GetFileName(path);
 
-    public bool Save(EditState edit)
+    public void CheckHello(FormState form) => form.IsHelloThere = true;
+
+    public Task<bool> Save(EditState edit)
     {
         var profile = edit.Profile;
         (profile.Name, profile.UserName, profile.FileName) = (edit.Name.Trim(), edit.UserName.Trim(), edit.File);
         (profile.Format, profile.Code, profile.Codes) = ((CodeFormat)edit.FormatIndex, edit.AsksCode ? null : edit.Secret.Code, edit.Secret.Settings);
         profile.Reconnects = edit.Reconnects;
         (profile.AsksPassword, profile.AsksCode, profile.HasPassword) = (edit.AsksPassword, edit.AsksCode, !edit.AsksPassword);
-        return true;
+        Protect(profile, edit);
+        return Task.FromResult(true);
     }
 
-    public ProfileState? Save(AccountState edit)
+    /// As the app: the code of a protected one is hidden.
+    private static void Protect(ProfileState profile, FormState edit)
+    {
+        (profile.HasSecret, profile.IsProtected) = (edit.Secret.IsThere, edit.IsProtected);
+        if (profile.IsProtected) profile.Code = null;
+        else if (edit.Secret.IsHidden) ShowExample(profile);
+    }
+
+    private static void ShowExample(ProfileState profile) => profile.Code = ExampleData.Code(profile.Name, profile.Now);
+
+    public Task<ProfileState?> Save(AccountState edit)
     {
         var profile = edit.Profile ?? ExampleData.AddAccount(app, edit.Name.Trim(), DateTimeOffset.Now);
         (profile.Name, profile.UserName, profile.Code, profile.Codes) = (edit.Name.Trim(), edit.UserName.Trim(), edit.Secret.Code, edit.Secret.Settings);
         profile.HasPassword = !edit.RemovesPassword && (edit.Password.Length > 0 || edit.Profile?.HasPassword == true);
-        return profile;
+        Protect(profile, edit);
+        return Task.FromResult<ProfileState?>(profile);
     }
 
     public void Delete(ProfileState profile, string? held) => app.Remove(profile);
+    public void ShowCode(ProfileState profile) { if (profile.IsCodeHidden) ShowExample(profile); }
     public void CopyCode(ProfileState profile) => ShowCopied(isCopied => profile.CodeCopied = isCopied);
     public void CopyUserName(ProfileState profile) => ShowCopied(isCopied => profile.UserNameCopied = isCopied);
     public void CopyPassword(ProfileState profile) => ShowCopied(isCopied => profile.PasswordAloneCopied = isCopied);

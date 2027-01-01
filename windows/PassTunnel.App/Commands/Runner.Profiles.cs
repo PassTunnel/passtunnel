@@ -25,10 +25,27 @@ internal sealed partial class Runner
     private static readonly CommandProblem cannotSave = new("file_error", "The profile could not be saved. Is the disk full, or does another PassTunnel hang?");
 
     /// <param name="change">Gets the profile as it is now. What it refuses, it throws.</param>
-    private StoredProfile Save(StoredProfile meant, Func<StoredProfile, ProfileChange> change)
+    /// <param name="what">It does, in case Windows Hello has to ask.</param>
+    private async Task<StoredProfile> Save(StoredProfile meant, Func<StoredProfile, ProfileChange> change, string what)
     {
-        try { return Save(() => store.Change(meant, change)); }
-        catch (ProfileGone e) { throw Gone(meant, e.IsReplaced, "Nothing was saved."); }
+        const string notSaved = "Nothing was saved.";
+        try
+        {
+            return await Save(async () =>
+            {
+                var now = store.Current(meant);
+                var wanted = change(now);
+                if (!now.IsProtected && wanted.Protects != true) return store.Change(meant, change);
+                if (ProfileStore.PlanOf(now, wanted) is { NeedsOld: true } or { NeedsKeys: true }) SayQuestion(what);
+                return await confirmation.Change(now, wanted, from.Cancel);
+            });
+        }
+        catch (ProfileGone e) { throw Gone(meant, e.IsReplaced, notSaved); }
+        catch (NotConfirmed e)
+        {
+            from.Cancel.ThrowIfCancellationRequested();
+            throw NotConfirmed(meant, e.Why, e.Detail, notSaved);
+        }
     }
 
     /// The profile that was meant is not there any more. One that has its id now was not.
@@ -37,11 +54,12 @@ internal sealed partial class Runner
         new("profile_not_found", $"Profile “{meant.Id}” was deleted meanwhile{(isReplaced ? ", and another one has its id now" : "")}. {what}");
 
     /// <param name="isFile">What is saved comes from a file, and not from the command line.</param>
-    private static StoredProfile Save(Func<StoredProfile> save, bool isFile = false)
+    private static async Task<StoredProfile> Save(Func<Task<StoredProfile>> save, bool isFile = false)
     {
-        try { return save(); }
+        try { return await save(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw cannotSave; }
         catch (CryptographicException) { throw new CommandProblem("keychain_error", "Windows could not encrypt it for this user. Nothing was saved."); }
+        catch (RefusedInput e) when (e.Kind == "nothing_to_protect") { throw Wrong("There is no saved password and no saved TOTP secret that Windows Hello could protect. Save one first, with “passtunnel secret”."); }
         catch (Exception e) when (e is RefusedInput or CoreException)
         {
             throw isFile ? new CommandProblem("config_invalid", "PassTunnel cannot use a setting in this file. Nothing was imported.") : Wrong("The profile cannot be saved like this.");
@@ -56,15 +74,16 @@ internal sealed partial class Runner
 
     /// The keys of `set`, in the order of `show`.
     public static IReadOnlyList<string> Settable { get; } =
-        ["name", "order", "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "otp_delivery", "otp_template", "auto_reconnect"];
+        ["name", "order", "username", "password_mode", "otp_mode", "digits", "period", "algorithm", "otp_delivery", "otp_template", "require_auth", "auto_reconnect"];
 
     private async Task<int> Set()
     {
         var before = Find(asked.Id);
-        var after = Save(before, now => ChangeOf(before = now));
+        var after = await Save(before, now => ChangeOf(before = now), $"change “{before.Id}”");
         await Tell();
         if (before.Password != null && after.Password == null) Say("The saved password was deleted.");
         if (before.CodeSecret != null && after.CodeSecret == null) Say("The saved TOTP secret was deleted.");
+        if (before.IsProtected && after is { IsProtected: false, Password: null, CodeSecret: null }) Say("require_auth is off now: nothing is saved that it could protect.");
         if (before.Reconnects && after.Asks) Say("auto_reconnect is off now: nobody would be there to answer.");
         if (asked.Json) WriteJson(SettingsOf(after));
         else WriteLine("Saved.");
@@ -83,6 +102,8 @@ internal sealed partial class Runner
             {
                 case "password_mode": change = WithPasswordMode(profile, change, value); break;
                 case "otp_mode": change = WithCodeMode(profile, change, value); break;
+                case "require_auth" when value == "connect": throw Wrong("The value for “require_auth” is not valid on Windows: always or off. A code is as protected as the password here.");
+                case "require_auth": change = change with { Protects = value == "always" }; break;
                 case "auto_reconnect": change = change with { Reconnects = value == "true" }; break;
                 case "name": change = change with { Name = NameFrom(given) }; break;
                 case "username":
@@ -124,6 +145,7 @@ internal sealed partial class Runner
                     "algorithm" => ": sha1, sha256 or sha512.",
                     "otp_delivery" => ": combined or separate.",
                     "auto_reconnect" => ": true or false.",
+                    "require_auth" => ": always or off.",
                     _ => "."
                 },
                 _ => $"Unknown key “{Shown(typed)}”."
@@ -190,7 +212,7 @@ internal sealed partial class Runner
 
     private async Task<StoredProfile> Create(ProfileChange change, bool isFile = false)
     {
-        var profile = Save(() => store.Add(change), isFile);
+        var profile = await Save(() => Task.FromResult(store.Add(change)), isFile);
         await Tell();
         return profile;
     }
@@ -251,6 +273,8 @@ internal sealed partial class Runner
             foreach (var line in skipped) Say($"  line {line.Line}: {Shown(line.Text)}");
         }
         if (shared != null && Unused(shared.Profile) is { Count: > 0 } unused) Say($"The file has settings that PassTunnel does not use on Windows: {string.Join(", ", unused)}.");
+        if ((string?)shared?.Profile["require_auth"] is not (null or "off"))
+            Say($"The file wants a confirmation before the sign-in is used. Once the password is saved, “passtunnel set {profile.Id} require_auth=always” turns on Windows Hello for that.");
         if (asked.Json) return;
         if (profile.IsUserNameMissing) Say($"Next: passtunnel set {profile.Id} username=alice");
         if (report?.Password is { Length: > 0 }) Say("The user name and password in the file were moved to the profile. Windows encrypts the password for this user.");
@@ -315,7 +339,7 @@ internal sealed partial class Runner
     private static IReadOnlyList<string> Unused(JsonObject profile)
     {
         bool Has(string key) => profile[key] switch { JsonArray list => list.Count > 0, JsonValue value => value.ToString() is not ("" or "0" or "false" or "off"), _ => false };
-        return [.. new[] { "require_auth", "session_limit_min", "connect_at_login", "health_host", "vpn_routes", "bypass_routes" }.Where(Has)
+        return [.. new[] { "session_limit_min", "connect_at_login", "health_host", "vpn_routes", "bypass_routes" }.Where(Has)
             .Concat((bool?)profile["set_routes"] == false ? ["set_routes"] : [])];
     }
 
@@ -339,10 +363,11 @@ internal sealed partial class Runner
         byte[]? config = null, clean = null, file = null;
         try
         {
-            if (!profile.IsAccount) clean = Library.WithoutCredentials(config = Open(profile, () => store.Config(profile)));
+            if (!profile.IsAccount) clean = Library.WithoutCredentials(config = store.Config(profile));
             file = Library.WriteShare(profile.Data, clean);
             PrivateFile.Write(path, file);
         }
+        catch (CryptographicException) { throw Unreadable(profile); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { throw new CommandProblem("file_error", $"“{Shown(path)}” could not be written."); }
         finally { foreach (var part in new[] { config, clean, file }) SecretBytes.Wipe(part); }
         if (asked.Json) WriteJson(new { id = profile.Id, path });
@@ -399,15 +424,18 @@ internal sealed partial class Runner
         var isPassword = asked.Field == "password";
         if (!profile.IsAccount && !profile.SignsIn) throw OnlyCertificate(profile);
         if (asked.NoInput) throw new CommandProblem("input_required", "The secret is read from standard input or the terminal, which --no-input does not allow.");
+        if (profile.IsProtected) RefuseQuestion();
         var typed = await ReadSecret(isPassword ? $"Password for {NameOf(profile)}: " : $"TOTP secret or otpauth:// link for {NameOf(profile)}: ");
         using var key = isPassword ? null : KeyFrom(typed);
-        var before = profile;
-        profile = Save(profile, now =>
+        var (meant, before) = (profile, profile);
+        profile = await Save(profile, now =>
         {
             before = now;
             if (!now.IsAccount && !now.SignsIn) throw OnlyCertificate(now);
-            return isPassword ? new() { Password = typed, AsksPassword = false } : new() { CodeKey = key, AsksCode = false };
-        });
+            // Whoever began to type it for a protected profile does not want it saved without protection.
+            bool? seen = meant.IsProtected ? true : null;
+            return isPassword ? new() { Password = typed, AsksPassword = false, SeenProtected = seen } : new() { CodeKey = key, AsksCode = false, SeenProtected = seen };
+        }, $"save the {(isPassword ? "password" : "TOTP secret")} of {NameOf(profile)}");
         await Tell();
         // What it was before is gone when it comes in here, so this is all that can be said.
         if (isPassword && from.Terminal.HasInput && typed.Contains('?'))
@@ -417,7 +445,7 @@ internal sealed partial class Runner
             WriteJson(new { id = profile.Id, saved = true, secret = asked.Field });
             return 0;
         }
-        WriteLine($"{(isPassword ? "Password" : "TOTP secret")} saved, encrypted by Windows for this user.");
+        WriteLine($"{(isPassword ? "Password" : "TOTP secret")} saved, {(profile.IsProtected ? "protected by Windows Hello" : "encrypted by Windows for this user")}.");
         if (isPassword ? before.AsksPassword : before.AsksCode) Say($"The {(isPassword ? "password" : "one-time code")} is no longer asked for.");
         // For a person who can compare it. `code` is there for programs.
         if (key != null && from.Terminal.ShowsOutput)

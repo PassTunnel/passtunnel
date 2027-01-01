@@ -16,12 +16,14 @@ internal sealed partial class Runner
     private readonly Around from;
     private readonly ProfileStore store;
     private readonly ActivityLog log;
+    private readonly Confirmation confirmation;
 
     private Runner(Invocation asked, Around from)
     {
         (this.asked, this.from) = (asked, from);
         store = new(from.Files, from.Protector, from.Library.Value);
         log = new(from.Files, from.Time);
+        confirmation = new(from.Hello, store);
         store.Load();
     }
 
@@ -63,7 +65,13 @@ internal sealed partial class Runner
         try { runner = new(asked, from); }
         // Without the library nothing can be read, and without rights for the folder neither.
         catch (Exception) { throw new CommandProblem("file_error", CommandLine.NoProfiles); }
-        return runner.Run();
+        return End();
+
+        async Task<int> End()
+        {
+            try { return await runner.Run(); }
+            finally { runner.opened?.Dispose(); }
+        }
     }
 
     /// Says what went wrong, if anything does.
@@ -143,8 +151,8 @@ internal sealed partial class Runner
         "connect" => Connect(),
         "disconnect" => Disconnect(),
         "toggle" => Toggle(),
-        "code" => Task.FromResult(ShowCode()),
-        "copy" => Task.FromResult(Copy()),
+        "code" => ShowCode(),
+        "copy" => Copy(),
         "show" => Task.FromResult(Show()),
         "log" => Log(),
         "set" => Set(),
@@ -202,13 +210,79 @@ internal sealed partial class Runner
         return store.All.Where(profile => profile.HasCodes).ToList() is [var one] ? one : Find(null);
     }
 
-    private CodeMoment CodeOf(StoredProfile profile)
+    private async Task<CodeMoment> CodeOf(StoredProfile profile, string what)
     {
         if (!profile.HasCodes)
             throw new CommandProblem("invalid_argument", profile.IsAccount ? $"Profile “{profile.Id}” has no one-time code." : $"Profile “{profile.Id}” does not make codes from a saved secret.");
-        var secret = Open(profile, () => store.CodeSecret(profile)) ?? throw new CommandProblem("credentials_missing", $"No code secret is saved for “{profile.Id}”.");
+        if (profile.CodeSecret == null) throw new CommandProblem("credentials_missing", $"No code secret is saved for “{profile.Id}”.");
+        var secret = await Open(profile, isPassword: false, what);
         try { return from.Library.Value.Codes(secret, profile.Codes, from.Time.GetUtcNow()); }
         finally { SecretBytes.Wipe(secret); }
+    }
+
+    // MARK: Windows Hello
+
+    /// The password or the code secret that is saved for a profile. Asks with Windows Hello if it is protected. The caller wipes it.
+    /// <param name="what">It is for, because Windows does not say that.</param>
+    private async Task<byte[]> Open(StoredProfile profile, bool isPassword, string what)
+    {
+        if (!profile.IsProtected) return Open(profile, () => isPassword ? store.Password(profile) : store.CodeSecret(profile))!;
+        SayQuestion(what);
+        try
+        {
+            using var secrets = await confirmation.Open(profile, from.Cancel);
+            return SecretBytes.Copy(isPassword ? secrets.Password : secrets.CodeSecret);
+        }
+        catch (CryptographicException) { throw Unreadable(profile); }
+        catch (NotConfirmed e)
+        {
+            from.Cancel.ThrowIfCancellationRequested();
+            throw NotConfirmed(profile, e.Why, e.Detail, null);
+        }
+    }
+
+    private void SayQuestion(string what)
+    {
+        RefuseQuestion();
+        Say($"Confirm with Windows Hello to {what}…");
+    }
+
+    private void RefuseQuestion()
+    {
+        if (asked.NoAuthPrompt) throw new CommandProblem("auth_unavailable", "This needs your confirmation with Windows Hello, but prompts are turned off (--no-auth-prompt).");
+    }
+
+    /// For a connect. What it shows afterwards is redacted with what was opened here, and nobody is asked again.
+    private async Task<OpenedSecrets> OpenOnce(StoredProfile profile, CancellationToken cancel)
+    {
+        var secrets = await confirmation.Open(profile, cancel);
+        opened?.Dispose();
+        opened = new(Copy(secrets.Password), Copy(secrets.CodeSecret));
+        return secrets;
+
+        static byte[]? Copy(byte[]? secret) => secret == null ? null : SecretBytes.Copy(secret);
+    }
+
+    /// Wiped when the command ends.
+    private OpenedSecrets? opened;
+
+    /// <param name="what">What was not done, as a sentence.</param>
+    private CommandProblem NotConfirmed(StoredProfile profile, Refusal why, string? detail, string? what)
+    {
+        if (store.IsGone(profile)) return Gone(profile, store.IsReplaced(profile), what ?? "");
+        var (code, message) = why switch
+        {
+            Refusal.Cancelled => ("auth_cancelled", "Windows Hello was cancelled."),
+            Refusal.KeyLost => ("keychain_error",
+                $"The Windows Hello key for “{profile.Id}” is gone, for example because the Windows PIN was reset. Enter the password and the code secret again in PassTunnel, both in one go."),
+            Refusal.Altered => ("keychain_error",
+                $"The configuration or the saved sign-in of “{profile.Id}” was changed outside PassTunnel, so the password is not used any more. Replace them in PassTunnel, all in one go."),
+            Refusal.Changed => ("destination_changed", $"Profile “{profile.Id}” was changed meanwhile. Run the command again."),
+            Refusal.Slept => ("auth_unavailable", "The PC has slept since you confirmed, so that does not count any more. Run the command again."),
+            Refusal.Unusable => ("auth_unavailable", "Windows Hello on this PC cannot be used for this: it does not give PassTunnel the same answer each time."),
+            _ => ("auth_unavailable", "Windows Hello cannot ask you now. It has to be set up on this PC, and it does not work in a remote shell.")
+        };
+        return new(code, what == null ? message : $"{message} {what}") { Detail = detail };
     }
 
     private static T Open<T>(StoredProfile profile, Func<T> read)
@@ -220,10 +294,10 @@ internal sealed partial class Runner
     private static CommandProblem Unreadable(StoredProfile profile) =>
         new("keychain_error", $"Windows could not decrypt what is saved for “{profile.Id}”. Enter it again in PassTunnel.");
 
-    private int ShowCode()
+    private async Task<int> ShowCode()
     {
         var profile = FindCode();
-        var code = CodeOf(profile);
+        var code = await CodeOf(profile, $"{(asked.Copy ? "copy" : "show")} the code of {NameOf(profile)}");
         var left = (int)Math.Ceiling(code.SecondsLeft(from.Time.GetUtcNow()));
         if (asked.Copy) ToClipboard(code.Current);
         if (asked.Json) WriteJson(new { code = code.Current, period = code.Period, profile = profile.Id, remaining = left });
@@ -233,11 +307,11 @@ internal sealed partial class Runner
         return 0;
     }
 
-    private int Copy()
+    private async Task<int> Copy()
     {
         var profile = Find(asked.Id);
         if (asked.Field != "code" && !profile.IsAccount) throw new CommandProblem("invalid_argument", "Only accounts support copying a user name or password.");
-        if (asked.Field == "code") ToClipboard(CodeOf(profile).Current);
+        if (asked.Field == "code") ToClipboard((await CodeOf(profile, $"copy the code of {NameOf(profile)}")).Current);
         else if (asked.Field == "username")
         {
             if (profile.UserName.Length == 0) throw new CommandProblem("invalid_argument", $"Profile “{profile.Id}” has no user name.");
@@ -245,7 +319,8 @@ internal sealed partial class Runner
         }
         else
         {
-            var password = Open(profile, () => store.Password(profile)) ?? throw new CommandProblem("credentials_missing", $"No password is saved for “{profile.Id}”.");
+            if (profile.Password == null) throw new CommandProblem("credentials_missing", $"No password is saved for “{profile.Id}”.");
+            var password = await Open(profile, isPassword: true, $"copy the password of {NameOf(profile)}");
             try { ToClipboard(Encoding.UTF8.GetString(password)); }
             finally { SecretBytes.Wipe(password); }
         }
@@ -276,7 +351,8 @@ internal sealed partial class Runner
             WriteJson(SettingsOf(profile));
             return 0;
         }
-        const string saved = "saved, encrypted by Windows for this user", missing = "not saved";
+        const string encrypted = "saved, encrypted by Windows for this user", missing = "not saved";
+        var saved = profile.IsProtected ? "saved, protected by Windows Hello" : encrypted;
         var rows = new List<(string Key, string Value)> { ("id", profile.Id), ("type", CommandLine.TypeOf(profile)) };
         foreach (var key in keys)
             if ((profile.Data[key] ?? profile.Data["totp"]?[key]) is { } value) rows.Add((key, value is JsonArray list ? string.Join(", ", list) : value.ToString()));
@@ -284,7 +360,7 @@ internal sealed partial class Runner
         if (profile.HasCodes) rows.Add(("totp_secret", hasSecret ? saved : missing));
         if (!profile.IsAccount)
         {
-            rows.Add(("config", saved));
+            rows.Add(("config", encrypted));
             rows.Add(("remote", $"{profile.Server} ({profile.Transport})"));
         }
         var width = rows.Max(row => row.Key.Length) + 2;
@@ -331,9 +407,13 @@ internal sealed partial class Runner
 
     private string LineOf(ActivityEvent what) => what.Line(from.Time.LocalTimeZone);
 
-    /// With what is saved for this profile.
+    private string? Redact(StoredProfile profile, string? text) => text == null ? null : RedactorOf(profile).Redact(text);
+
+    /// With what is saved for this profile. For a protected one only with what this command has opened: nobody is asked for that alone, and what looks like a
+    /// credential goes all the same. It has strings, which nobody can wipe, so only for a text that is there.
     private Redactor RedactorOf(StoredProfile profile)
     {
+        if (profile.IsProtected) return new(new[] { opened?.Password, opened?.CodeSecret }.OfType<byte[]>().Select(Encoding.UTF8.GetString).ToList());
         var secrets = new List<string>();
         foreach (var read in new Func<StoredProfile, byte[]?>[] { store.Password, store.CodeSecret })
         {

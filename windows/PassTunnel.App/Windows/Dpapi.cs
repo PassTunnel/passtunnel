@@ -20,6 +20,18 @@ public sealed unsafe class Dpapi : IProtector
     public byte[] Protect(ReadOnlySpan<byte> secret, string purpose) => Run(secret, purpose, isProtecting: true);
     public byte[] Unprotect(ReadOnlySpan<byte> data, string purpose) => Run(data, purpose, isProtecting: false);
 
+    public void Seal(Span<byte> memory)
+    {
+        fixed (byte* start = memory)
+            if (CryptProtectMemory(start, (uint)memory.Length, 0) == 0) throw new CryptographicException(Marshal.GetLastPInvokeError());
+    }
+
+    public void Unseal(Span<byte> memory)
+    {
+        fixed (byte* start = memory)
+            if (CryptUnprotectMemory(start, (uint)memory.Length, 0) == 0) throw new CryptographicException(Marshal.GetLastPInvokeError());
+    }
+
     private static byte[] Run(ReadOnlySpan<byte> input, string purpose, bool isProtecting)
     {
         // Not a secret: it keeps what was encrypted for one purpose from being taken for another.
@@ -48,6 +60,13 @@ public sealed unsafe class Dpapi : IProtector
 
     [DllImport("crypt32", SetLastError = true)]
     private static extern int CryptUnprotectData(Blob* input, char** description, Blob* entropy, nint reserved, nint prompt, uint flags, Blob* output);
+
+    /// 0: only this process can decrypt it.
+    [DllImport("crypt32", SetLastError = true)]
+    private static extern int CryptProtectMemory(byte* data, uint length, uint flags);
+
+    [DllImport("crypt32", SetLastError = true)]
+    private static extern int CryptUnprotectMemory(byte* data, uint length, uint flags);
 
     [DllImport("kernel32")]
     private static extern nint LocalFree(nint memory);

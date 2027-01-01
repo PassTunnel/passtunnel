@@ -12,8 +12,8 @@ internal sealed class WindowsDesktop(Window window, Window flyout, Action exit) 
     /// Set as soon as there is a state to show in it.
     public TrayIcon? Tray { get; set; }
 
-    /// What the last notification was about.
-    public ProfileState? Notified { get; private set; }
+    /// The last notification.
+    public Notice? Notified { get; private set; }
 
     public bool IsWindowVisible => window is { IsVisible: true, WindowState: not WindowState.Minimized };
 
@@ -34,7 +34,7 @@ internal sealed class WindowsDesktop(Window window, Window flyout, Action exit) 
 
     public void Notify(Notice notice)
     {
-        Notified = notice.Profile;
+        Notified = notice;
         Tray?.Notify(notice.Title, notice.Text);
     }
 

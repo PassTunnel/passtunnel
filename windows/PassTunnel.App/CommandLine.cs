@@ -38,7 +38,7 @@ internal static class CommandLine
             var files = new DiskFiles(DiskFiles.DefaultRoot);
             var around = new Around(
                 files, new Dpapi(), new(() => new Library(new PassTunnelCore(Path.Combine(AppContext.BaseDirectory, Library.FileName)))), new PipeService(ServiceManager.IsInstalled),
-                TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), ClipboardHelper.Copy, new Computer(), UpdateInstaller.OfThisBuild.Own.ToString(),
+                TimeProvider.System, new ConsoleTerminal(), new OpenApp(DiskFiles.DefaultRoot), new WindowsHello(), ClipboardHelper.Copy, new Computer(), UpdateInstaller.OfThisBuild.Own.ToString(),
                 Path.Combine(AppContext.BaseDirectory, "PassTunnel.exe"), () => new UpdateInstaller() is { WaitsForApp: true, Last.ExitCode: null }, () => UpdateInstaller.IsAtWork, stop.Token);
             return OneThread.Run(() => Runner.Run(args, around, Environment.GetEnvironmentVariable, Update));
         }
@@ -146,7 +146,7 @@ internal static class CommandLine
     internal static object Summary(StoredProfile p, bool isDefault) => new
     {
         auto_reconnect = p.Reconnects, id = p.Id, is_default = isDefault, name = p.Name, otp_mode = (string?)p.Data["otp_mode"],
-        password_mode = (string?)p.Data["password_mode"], type = TypeOf(p), username = p.UserName
+        password_mode = (string?)p.Data["password_mode"], @protected = p.IsProtected ? true : (bool?)null, require_auth = p.IsProtected ? "always" : null, type = TypeOf(p), username = p.UserName
     };
 
     /// Field by field, so that nothing else of a profile or a reply gets out: `Detail` can have the server's own words.

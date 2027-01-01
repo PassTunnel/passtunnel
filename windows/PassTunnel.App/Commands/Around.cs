@@ -5,12 +5,13 @@ namespace PassTunnel.App.Commands;
 
 /// Everything a command needs from outside, so that the checks can give it something else.
 /// <param name="Library">Only loaded by a command that needs it: `version` and `help` also work without the file.</param>
+/// <param name="Hello">Windows Hello, for protected profiles.</param>
 /// <param name="Copy">Puts a secret on the clipboard, which is emptied after so many seconds. False if either cannot be done.</param>
 /// <param name="UpdateWaits">For this program to end, as for every one of PassTunnel. Only one that would run for long has to ask.</param>
 /// <param name="UpdateRuns">Then such a one must not begin: it would be in the way of the files.</param>
 /// <param name="Cancel">Ctrl-C.</param>
 internal sealed record Around(
-    IFiles Files, IProtector Protector, Lazy<Library> Library, IService Service, TimeProvider Time, ITerminal Terminal, IOpenApp App,
+    IFiles Files, IProtector Protector, Lazy<Library> Library, IService Service, TimeProvider Time, ITerminal Terminal, IOpenApp App, IHello Hello,
     Func<string, int, bool> Copy, IComputer Computer, string Version, string AppPath, Func<bool> UpdateWaits, Func<bool> UpdateRuns, CancellationToken Cancel);
 
 /// Who started the command: a person at a terminal, or another program.
@@ -108,7 +109,7 @@ internal sealed class CommandProblem(string code, string message) : Exception(me
     {
         "invalid_argument" => 2,
         "profile_not_found" or "not_connected" => 3,
-        "input_required" or "cancelled" => 4,
+        "input_required" or "cancelled" or "auth_cancelled" or "auth_unavailable" => 4,
         "helper_not_installed" or "helper_unavailable" => 5,
         "connect_failed" or "server_unreachable" or "credentials_rejected" or "credentials_missing" or "other_vpn_active" or "destination_changed" => 6,
         "timeout" => 7,
