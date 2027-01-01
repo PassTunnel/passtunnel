@@ -44,6 +44,7 @@ Every command with a result takes `--json`; any command takes `--no-input` and `
 - Codex: `codex mcp add passtunnel -- /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp`
 - Gemini CLI: `gemini mcp add -s user passtunnel /Applications/PassTunnel.app/Contents/MacOS/PassTunnel mcp`
 - Cursor: in `~/.cursor/mcp.json`, `mcpServers` → `passtunnel` with command `/Applications/PassTunnel.app/Contents/MacOS/PassTunnel`, args `["mcp"]`
+- Windows (beta, since 1.9.3-beta.1): command `C:\Program Files\PassTunnel\bin\passtunnel.exe`, args `["mcp"]`; the Claude Code line above works as it is
 - Other clients (VS Code, …): command `/Applications/PassTunnel.app/Contents/MacOS/PassTunnel`, args `["mcp"]`; add `"--allow-connect"` only if the user wants the assistant to connect and disconnect
 
 ## Skill
