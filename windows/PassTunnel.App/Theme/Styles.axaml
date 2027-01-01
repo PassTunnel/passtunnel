@@ -142,6 +142,10 @@
       <Setter Property="Background" Value="{DynamicResource SelectionHover}" />
       <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
+    <Style Selector="^:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
   </Style>
 
   <!-- Fields: a stronger line below, as in Windows 11 -->

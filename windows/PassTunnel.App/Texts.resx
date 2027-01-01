@@ -582,6 +582,7 @@
   <data name="ReconnectSpoken" xml:space="preserve"><value>Reconnecting, try {0} of {1}</value></data>
   <data name="ReconnectingTo" xml:space="preserve"><value>Reconnecting to {0}</value></data>
   <data name="ReconnectByItself" xml:space="preserve"><value>Reconnect automatically if the link drops</value></data>
+  <data name="ReconnectHello" xml:space="preserve"><value>Also after a change of network, but after sleep Windows Hello asks first. While it is connected, PassTunnel keeps the password and the code secret encrypted in memory.</value></data>
   <data name="ReconnectWhy" xml:space="preserve"><value>Also after sleep or a change of network. PassTunnel stops as soon as the server refuses the sign-in.</value></data>
   <data name="ReconnectAsks" xml:space="preserve"><value>Not possible while the password or the code is asked for each time.</value></data>
   <data name="ReconnectOffer" xml:space="preserve"><value>PassTunnel can reconnect by itself</value></data>

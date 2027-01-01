@@ -352,7 +352,7 @@ public abstract class FormState(ProfileState? profile) : DialogState
     /// For `IAppActions.Save`: nobody waits for the answer any more.
     public CancellationToken Cancelled => saving?.Token ?? default;
 
-    protected async Task<T> Saving<T>(Func<Task<T>> save)
+    public async Task<T> Saving<T>(Func<Task<T>> save)
     {
         using var mine = saving = new();
         var task = save();
@@ -436,7 +436,7 @@ public sealed class EditState : FormState
     /// Without the user there is nobody to ask. What was chosen comes back when nothing is asked any more.
     public bool CanReconnect => !signsIn || !asksPassword && !asksCode;
     public bool Reconnects { get => reconnects && CanReconnect; set { if (CanReconnect) Set(ref reconnects, value); } }
-    public string ReconnectWhy => CanReconnect ? Texts.ReconnectWhy : Texts.ReconnectAsks;
+    public string ReconnectWhy => !CanReconnect ? Texts.ReconnectAsks : IsProtected ? Texts.ReconnectHello : Texts.ReconnectWhy;
     public string AskPasswordWhy => Texts.AskPasswordWhy + (HasSaved ? " " + Texts.AskPasswordRemoves : "");
     public string AskCodeWhy => Texts.AskCodeWhy + (Profile.GivesCodes ? " " + Texts.AskCodeRemoves : "");
 

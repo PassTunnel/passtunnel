@@ -132,7 +132,7 @@ public sealed class FailureCard
                 var refused = failure.Refused ?? Refusal.Unavailable;
                 var isLost = refused is Refusal.KeyLost or Refusal.Altered;
                 (Row, Long) = isLost ? (Texts.UnreadableRow, Texts.UnreadableLong) : (Texts.HelloRow, Texts.HelloLong);
-                Message = WhyRefused(refused) + notSent;
+                Message = WhyRefused(refused) + (profile.IsAccount ? "" : notSent);
                 Facts = refused switch
                 {
                     Refusal.KeyLost => [new(FactKind.Hint, Texts.UnreadableAgain, Texts.HelloEnterAgain, Texts.UpdateIt, edit)],
