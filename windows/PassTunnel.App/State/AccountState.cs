@@ -15,7 +15,7 @@ public sealed class AccountState : FormState
         (this.app, this.actions, Profile) = (app, actions, profile);
         (name, userName) = (profile?.Name ?? "", profile?.UserName ?? "");
         seen = (name, userName);
-        Secret = new SecretState(actions, profile?.Codes) 
+        Secret = new SecretState(actions, profile?.Codes)
         {
             IsSaved = profile?.HasSecret == true, IsProtected = profile?.IsProtected == true, Code = profile?.IsProtected == true ? null : profile?.Code,
             OptionalText = Texts.SecretOptionalAccount

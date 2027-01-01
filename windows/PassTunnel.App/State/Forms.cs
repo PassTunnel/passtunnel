@@ -393,7 +393,7 @@ public sealed class EditState : FormState
         (asksPassword, asksCode, reconnects) = (profile.AsksPassword, profile.AsksCode, profile.Reconnects);
         (signsIn, fileText) = (profile.SignsIn, $"{profile.Server} · {profile.Transport}");
         before = (name, userName, formatIndex, asksPassword, asksCode, reconnects);
-        Secret = new SecretState(actions, profile.Codes) 
+        Secret = new SecretState(actions, profile.Codes)
         {
             IsSaved = profile.HasSecret, IsProtected = profile.IsProtected, Code = profile.IsProtected ? null : profile.Code, IsRequired = profile.SendsCodeSeparately
         };
