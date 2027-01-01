@@ -192,27 +192,33 @@ public sealed unsafe partial class WindowsHello
         var front = new Front();
         while (true)
         {
-            var status = Number(info, 7, "Status");
-            if (status == Completed) return;
-            if (status != Started)
+            var (now, status) = (clock.Elapsed, Number(info, 7, "Status"));
+            switch (Next(status, now, limit, calledOff, cancel.IsCancellationRequested))
             {
-                cancel.ThrowIfCancellationRequested();
-                if (calledOff != null) throw new Ended(HelloOutcome.Unavailable, $"{what}: no answer");
-                throw new Ended(status == Canceled ? HelloOutcome.Cancelled : HelloOutcome.Unavailable, $"{what}: 0x{Number(info, 8, "ErrorCode"):X8}");
+                case Step.Take: return;
+                case Step.Fail: throw new Ended(status == Canceled ? HelloOutcome.Cancelled : HelloOutcome.Unavailable, $"{what}: 0x{Number(info, 8, "ErrorCode"):X8}");
+                case Step.GiveUp:
+                    cancel.ThrowIfCancellationRequested();
+                    throw new Ended(HelloOutcome.Unavailable, $"{what}: no answer");
+                case Step.CallOff:
+                    calledOff = now;
+                    _ = ((delegate* unmanaged[Stdcall]<nint, int>)info[9])(info.Pointer);
+                    break;
+                case Step.Wait when isQuestion && calledOff == null: front.Look(now); break;
             }
-            if (calledOff == null && (cancel.IsCancellationRequested || clock.Elapsed > limit))
-            {
-                calledOff = clock.Elapsed;
-                _ = ((delegate* unmanaged[Stdcall]<nint, int>)info[9])(info.Pointer);
-            }
-            else if (calledOff is { } since && clock.Elapsed - since > Ending)
-            {
-                cancel.ThrowIfCancellationRequested();
-                throw new Ended(HelloOutcome.Unavailable, $"{what}: no answer");
-            }
-            if (isQuestion && calledOff == null) front.Look(clock.Elapsed);
             Thread.Sleep(50);
         }
+    }
+
+    internal enum Step { Wait, Take, Fail, CallOff, GiveUp }
+
+    /// What to do about the state that Windows gives. After the limit, or when nobody waits any more, no answer counts, also one that says yes: Windows takes a
+    /// moment to close its question.
+    internal static Step Next(int status, TimeSpan now, TimeSpan limit, TimeSpan? calledOff, bool isCancelled)
+    {
+        if (calledOff == null && !isCancelled && now <= limit) return status switch { Started => Step.Wait, Completed => Step.Take, _ => Step.Fail };
+        if (status != Started || now - calledOff > Ending) return Step.GiveUp;
+        return calledOff == null ? Step.CallOff : Step.Wait;
     }
 
     /// Windows opens its question behind the other windows when a program like this one asks. So it is looked for, and brought to the front as soon as it is
