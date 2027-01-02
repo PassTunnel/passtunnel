@@ -15,7 +15,7 @@
 
 # debian:trixie-slim (Debian 13: Python 3.13, Flask 3.1), pinned by the digest of its multi-arch index, the
 # image of Tests/ocserv; Dependabot updates the digest (.github/dependabot.yml).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Three tries: the mirrors fail now and then. The last failure ends the build with apt's status.
 RUN for try in 1 2 3; do \
